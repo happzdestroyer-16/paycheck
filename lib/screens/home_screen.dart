@@ -17,6 +17,7 @@ class HomeScreen extends StatefulWidget {
 
 class _HomeScreenState extends State<HomeScreen> {
   final ImagePicker _picker = ImagePicker();
+  bool _isPickingImage = false;
   Map<String, int> _stats = {
     'total': 0,
     'verified': 0,
@@ -70,6 +71,7 @@ class _HomeScreenState extends State<HomeScreen> {
         MaterialPageRoute(
           builder: (context) => AnalysisResultScreen(
             analysisResult: analysis,
+            rawOcrText: ocrResult.rawText,
           ),
         ),
       ).then((_) => _loadStats());
@@ -86,6 +88,9 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Future<void> _pickAndAnalyzeGallery() async {
+    if (_isPickingImage) return;
+    _isPickingImage = true;
+
     try {
       final XFile? pickedFile = await _picker.pickImage(
         source: ImageSource.gallery,
@@ -116,6 +121,7 @@ class _HomeScreenState extends State<HomeScreen> {
         MaterialPageRoute(
           builder: (context) => AnalysisResultScreen(
             analysisResult: analysis,
+            rawOcrText: ocrResult.rawText,
           ),
         ),
       ).then((_) => _loadStats());
@@ -128,6 +134,8 @@ class _HomeScreenState extends State<HomeScreen> {
           backgroundColor: Colors.red,
         ),
       );
+    } finally {
+      _isPickingImage = false;
     }
   }
 

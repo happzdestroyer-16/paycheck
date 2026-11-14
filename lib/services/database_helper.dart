@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:flutter/foundation.dart';
 import 'package:path/path.dart';
 import 'package:sqflite/sqflite.dart';
 import '../models/transaction_record.dart';
@@ -6,18 +7,30 @@ import '../models/transaction_record.dart';
 class DatabaseHelper {
   static final DatabaseHelper instance = DatabaseHelper._init();
   static Database? _database;
+  String? _testPath;
 
   DatabaseHelper._init();
 
+  @visibleForTesting
+  static void setTestDatabasePath(String? path) {
+    _database = null;
+    instance._testPath = path;
+  }
+
   Future<Database> get database async {
     if (_database != null) return _database!;
-    _database = await _initDB('paycheck_transactions.db');
+    _database = await _initDB(_testPath ?? 'paycheck_transactions.db');
     return _database!;
   }
 
   Future<Database> _initDB(String filePath) async {
-    final dbPath = await getDatabasesPath();
-    final path = join(dbPath, filePath);
+    String path;
+    if (_testPath != null) {
+      path = _testPath!;
+    } else {
+      final dbPath = await getDatabasesPath();
+      path = join(dbPath, filePath);
+    }
 
     return await openDatabase(
       path,

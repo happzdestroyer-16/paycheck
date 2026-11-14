@@ -50,7 +50,10 @@ class PaymentParser {
     }
 
     // 2. Amount Parser (₹1000, ₹ 1000, ₹1,000, ₹1,000.00, Rs 1000, Rs. 1000, INR 1000)
-    final amountRegex = RegExp(r'(?:₹|Rs\.?|INR)\s*([\d,]+\.?\d*)', caseSensitive: false);
+    final amountRegex = RegExp(
+      r'(?:\u20B9|Rs\.?|INR)\s*([\d,]+(?:\.\d{1,2})?)',
+      caseSensitive: false,
+    );
     for (final line in lines) {
       final match = amountRegex.firstMatch(line);
       if (match != null) {
@@ -68,11 +71,7 @@ class PaymentParser {
       for (int i = 0; i < lines.length; i++) {
         final line = lines[i];
         if (line.toLowerCase().contains('amount') ||
-            line.toLowerCase().contains('paid') ||
-            line.toLowerCase().contains('payment') ||
-            line.toLowerCase().contains('total') ||
-            line.toLowerCase().contains('transferred') ||
-            line.toLowerCase().contains('successful')) {
+            line.toLowerCase().contains('total')) {
           final numMatch = RegExp(r'\b\d{1,7}(?:\.\d{2})?\b').firstMatch(line);
           if (numMatch != null) {
             final parsed = double.tryParse(numMatch.group(0) ?? '');
@@ -147,7 +146,10 @@ class PaymentParser {
 
     // 4. Date and Time Parser
     final timeRegex = RegExp(r'\b\d{1,2}:\d{2}\s*(?:AM|PM)?\b', caseSensitive: false);
-    final dateRegex = RegExp(r'\b(?:\d{1,2}[\/\-\s][A-Za-z]{3,9}[\/\-\s]\d{2,4}|[A-Za-z]{3,9}\s+\d{1,2},?\s+\d{2,4})\b', caseSensitive: false);
+    final dateRegex = RegExp(
+      r'\b(?:\d{1,2}[/-]\d{1,2}[/-]\d{2,4}|\d{4}[/-]\d{1,2}[/-]\d{1,2}|\d{1,2}[/-\s][A-Za-z]{3,9}[/-\s]\d{2,4}|[A-Za-z]{3,9}\s+\d{1,2},?\s+\d{2,4})\b',
+      caseSensitive: false,
+    );
 
     for (final line in lines) {
       if (time == 'Not detected') {
