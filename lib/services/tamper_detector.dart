@@ -1,8 +1,11 @@
+import 'dart:convert';
 import 'dart:io';
 import 'dart:isolate';
 import 'dart:math' as math;
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:image/image.dart' as img;
+import 'package:tflite_flutter/tflite_flutter.dart';
 import '../models/transaction_record.dart';
 import 'database_helper.dart';
 import 'ocr_service.dart';
@@ -197,7 +200,74 @@ Future<List<_PreparedPassInput>> _runPrepareFourPassInputsIsolate({
 }
 
 class TamperDetector {
+  static const String modelAssetPath = 'assets/ml/tamper_model.tflite';
+  static const String labelsAssetPath = 'assets/ml/labels.txt';
+  static const String configAssetPath = 'assets/ml/model_config.json';
   static const int stripCropHeightPx = 448;
+
+  static final TamperDetector instance = TamperDetector();
+
+  Interpreter? _interpreter;
+  Future<void>? _loadingFuture;
+
+  List<String> _labels = const [
+    'UNALTERED_LOOK',
+    'EDITED_COMPOSITE',
+    'SYNTHETIC_SPOOF',
+    'NON_PAYMENT',
+    'UNREADABLE_UNCERTAIN',
+  ];
+  int _inputHeight = 224;
+  int _inputWidth = 224;
+  double _abstentionThreshold = 0.7;
+  String _modelVersion = 'tamper_mobilenetv3_v1.0.0';
+
+  bool get isLoaded => _interpreter != null;
+  List<String> get labels => List.unmodifiable(_labels);
+  double get abstentionThreshold => _abstentionThreshold;
+  String get modelVersion => _modelVersion;
+
+  Future<void> initialize() {
+    if (_interpreter != null) return Future.value();
+    return _loadingFuture ??= _loadAssetsAndInterpreter().catchError((Object e) {
+      _loadingFuture = null;
+      throw e;
+    });
+  }
+
+  Future<void> _loadAssetsAndInterpreter() async {
+    final configRaw = await rootBundle.loadString(configAssetPath);
+    final config = jsonDecode(configRaw) as Map<String, dynamic>;
+
+    _modelVersion = (config['model_version'] as String?) ?? _modelVersion;
+    _abstentionThreshold =
+        (config['abstention_threshold'] as num?)?.toDouble() ?? 0.7;
+
+    final inputShape = (config['input_shape'] as List?)
+            ?.map((e) => (e as num).toInt())
+            .toList() ??
+        [1, 224, 224, 3];
+    if (inputShape.length >= 4) {
+      _inputHeight = inputShape[1];
+      _inputWidth = inputShape[2];
+    }
+
+    final labelsRaw = await rootBundle.loadString(labelsAssetPath);
+    final parsedLabels = labelsRaw
+        .split(RegExp(r'\r?\n'))
+        .map((line) => line.trim())
+        .where((line) => line.isNotEmpty)
+        .toList();
+
+    if (parsedLabels.isNotEmpty) {
+      _labels = parsedLabels;
+    } else if (config['classes'] is List) {
+      _labels = List<String>.from(config['classes'] as List);
+    }
+
+    final options = InterpreterOptions()..threads = 2;
+    _interpreter = await Interpreter.fromAsset(modelAssetPath, options: options);
+  }
 
   @visibleForTesting
   static List<Float32List> preparePassInputsForTest(
@@ -212,6 +282,30 @@ class TamperDetector {
       inputWidth: inputWidth,
       stripHeight: stripHeight,
     ).map((e) => e.tensorData).toList();
+  }
+
+  @visibleForTesting
+  Future<List<Float32List>> preparePassInputsInIsolateForTest(
+    Uint8List imageBytes,
+  ) async {
+    final Uint8List rawBytes = imageBytes;
+    final int inputHeight = _inputHeight;
+    final int inputWidth = _inputWidth;
+    const int stripHeight = stripCropHeightPx;
+
+    final prepared = await _runPrepareFourPassInputsIsolate(
+      rawBytes: rawBytes,
+      inputHeight: inputHeight,
+      inputWidth: inputWidth,
+      stripHeight: stripHeight,
+    );
+    return prepared.map((e) => e.tensorData).toList();
+  }
+
+  void dispose() {
+    _interpreter?.close();
+    _interpreter = null;
+    _loadingFuture = null;
   }
   static Future<TamperAnalysisResult> analyzeTransaction({
     required OcrResult ocrResult,
