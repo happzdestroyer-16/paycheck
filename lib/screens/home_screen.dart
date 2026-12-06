@@ -31,6 +31,15 @@ class _HomeScreenState extends State<HomeScreen> {
   void initState() {
     super.initState();
     _loadStats();
+    _initTamperDetector();
+  }
+
+  Future<void> _initTamperDetector() async {
+    try {
+      await TamperDetector.instance.initialize();
+    } catch (e) {
+      debugPrint('[HomeScreen] TamperDetector initialization skipped: $e');
+    }
   }
 
   Future<void> _loadStats() async {
@@ -94,7 +103,6 @@ class _HomeScreenState extends State<HomeScreen> {
     try {
       final XFile? pickedFile = await _picker.pickImage(
         source: ImageSource.gallery,
-        imageQuality: 90,
       );
 
       if (pickedFile == null) return;
