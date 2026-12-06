@@ -1,19 +1,77 @@
 import 'dart:io';
+import 'dart:math' as math;
 import '../models/transaction_record.dart';
 import 'database_helper.dart';
 import 'ocr_service.dart';
+
+class TamperPassResult {
+  final String zoneName;
+  final String predictedClass;
+  final double confidence;
+  final Map<String, double> scores;
+
+  const TamperPassResult({
+    required this.zoneName,
+    required this.predictedClass,
+    required this.confidence,
+    required this.scores,
+  });
+}
+
+class TamperDetectionResult {
+  static const double bottomTxnIdEditWeight = 1.25;
+
+  final String predictedClass;
+  final double confidence;
+  final bool needsReview;
+  final Map<String, double> allScores;
+  final double maxEditedCompositeScore;
+  final double bottomTxnIdEditedScore;
+  final double syntheticSpoofScore;
+  final List<TamperPassResult> passResults;
+
+  const TamperDetectionResult({
+    required this.predictedClass,
+    required this.confidence,
+    required this.needsReview,
+    required this.allScores,
+    this.maxEditedCompositeScore = 0.0,
+    this.bottomTxnIdEditedScore = 0.0,
+    this.syntheticSpoofScore = 0.0,
+    this.passResults = const [],
+  });
+
+  double get weightedEditedCompositeScore => math.max(
+        maxEditedCompositeScore,
+        (bottomTxnIdEditedScore * bottomTxnIdEditWeight).clamp(0.0, 1.0),
+      );
+
+  double get mlRisk =>
+      ((weightedEditedCompositeScore + syntheticSpoofScore) * 100.0)
+          .clamp(0.0, 100.0);
+
+  bool get isVerifiedLayout =>
+      !needsReview && predictedClass == 'UNALTERED_LOOK';
+
+  String get triageLabel =>
+      isVerifiedLayout ? 'Verified Layout' : 'Needs Manual Review';
+}
 
 class TamperAnalysisResult {
   final TransactionRecord record;
   final bool isDuplicate;
   final TransactionRecord? duplicateMatch;
   final Map<String, double> riskBreakdown;
+  final TamperDetectionResult? mlResult;
+  final String? mlError;
 
   TamperAnalysisResult({
     required this.record,
     required this.isDuplicate,
     this.duplicateMatch,
     required this.riskBreakdown,
+    this.mlResult,
+    this.mlError,
   });
 }
 
