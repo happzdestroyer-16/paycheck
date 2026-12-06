@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import '../models/transaction_record.dart';
 import '../services/tamper_detector.dart';
@@ -17,37 +18,58 @@ class AnalysisResultScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     final record = analysisResult.record;
     final isDuplicate = analysisResult.isDuplicate;
+    final mlResult = analysisResult.mlResult;
+    final mlError = analysisResult.mlError;
+
+    final mlRequiresReview = mlError != null ||
+        (mlResult != null && TamperDetector.requiresReviewVerdict(mlResult));
+    final displayRiskScore =
+        mlRequiresReview ? math.max(record.riskScore, 60.0) : record.riskScore;
 
     Color statusColor;
     IconData statusIcon;
     String statusTitle;
 
-    switch (record.status) {
-      case VerificationStatus.verified:
-        statusColor = const Color(0xFF10B981); // Emerald Green
-        statusIcon = Icons.verified_rounded;
-        statusTitle = 'GENUINE PAYMENT RECEIPT';
-        break;
-      case VerificationStatus.suspicious:
-        statusColor = const Color(0xFFF59E0B); // Amber
-        statusIcon = Icons.warning_amber_rounded;
-        statusTitle = 'SUSPICIOUS / EDITED SCREENSHOT';
-        break;
-      case VerificationStatus.duplicate:
-        statusColor = const Color(0xFFEF4444); // Crimson Red
-        statusIcon = Icons.copy_rounded;
-        statusTitle = 'DUPLICATE RECEIPT FRAUD DETECTED';
-        break;
-      case VerificationStatus.highRisk:
-        statusColor = const Color(0xFFEF4444); // Crimson Red
-        statusIcon = Icons.gpp_bad_rounded;
-        statusTitle = 'HIGH RISK / AI GENERATED FAKE';
-        break;
-      case VerificationStatus.pending:
-        statusColor = const Color(0xFFF59E0B); // Amber / Yellow
-        statusIcon = Icons.hourglass_top_rounded;
-        statusTitle = 'PENDING (AWAITING BANK EVIDENCE)';
-        break;
+    if (isDuplicate || record.status == VerificationStatus.duplicate) {
+      statusColor = const Color(0xFFEF4444); // Crimson Red
+      statusIcon = Icons.copy_rounded;
+      statusTitle = 'DUPLICATE RECEIPT FRAUD DETECTED';
+    } else if (mlRequiresReview) {
+      statusColor = displayRiskScore >= 70.0
+          ? const Color(0xFFEF4444)
+          : const Color(0xFFF59E0B);
+      statusIcon = displayRiskScore >= 70.0
+          ? Icons.gpp_bad_rounded
+          : Icons.warning_amber_rounded;
+      statusTitle = 'SUSPICIOUS / NEEDS REVIEW';
+    } else {
+      switch (record.status) {
+        case VerificationStatus.verified:
+          statusColor = const Color(0xFF10B981); // Emerald Green
+          statusIcon = Icons.verified_rounded;
+          statusTitle = 'GENUINE PAYMENT RECEIPT';
+          break;
+        case VerificationStatus.suspicious:
+          statusColor = const Color(0xFFF59E0B); // Amber
+          statusIcon = Icons.warning_amber_rounded;
+          statusTitle = 'SUSPICIOUS / NEEDS REVIEW';
+          break;
+        case VerificationStatus.duplicate:
+          statusColor = const Color(0xFFEF4444); // Crimson Red
+          statusIcon = Icons.copy_rounded;
+          statusTitle = 'DUPLICATE RECEIPT FRAUD DETECTED';
+          break;
+        case VerificationStatus.highRisk:
+          statusColor = const Color(0xFFEF4444); // Crimson Red
+          statusIcon = Icons.gpp_bad_rounded;
+          statusTitle = 'HIGH RISK / AI GENERATED FAKE';
+          break;
+        case VerificationStatus.pending:
+          statusColor = const Color(0xFFF59E0B); // Amber / Yellow
+          statusIcon = Icons.hourglass_top_rounded;
+          statusTitle = 'PENDING (AWAITING BANK EVIDENCE)';
+          break;
+      }
     }
 
     return Scaffold(
@@ -92,20 +114,43 @@ class AnalysisResultScreen extends StatelessWidget {
                   ),
                   const SizedBox(height: 6),
                   Text(
-                    'Risk Score: ${record.riskScore.toStringAsFixed(1)}%',
+                    'Risk Score: ${displayRiskScore.toStringAsFixed(1)}%',
                     style: const TextStyle(
                       color: Colors.white,
                       fontSize: 22,
                       fontWeight: FontWeight.w800,
                     ),
                   ),
+                  if (mlResult != null) ...[
+                    const SizedBox(height: 6),
+                    Text(
+                      'ML Prediction: ${mlResult.predictedClass} (${(mlResult.confidence * 100).toStringAsFixed(1)}% confidence)',
+                      style: TextStyle(
+                        color: Colors.grey.shade200,
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
+                      ),
+                      textAlign: TextAlign.center,
+                    ),
+                  ] else if (mlError != null) ...[
+                    const SizedBox(height: 6),
+                    Text(
+                      'ML Error: $mlError',
+                      style: const TextStyle(
+                        color: Color(0xFFFCA5A5),
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                      ),
+                      textAlign: TextAlign.center,
+                    ),
+                  ],
                   const SizedBox(height: 10),
 
                   // Linear Risk Gauge Bar
                   ClipRRect(
                     borderRadius: BorderRadius.circular(8),
                     child: LinearProgressIndicator(
-                      value: record.riskScore / 100.0,
+                      value: (displayRiskScore / 100.0).clamp(0.0, 1.0),
                       minHeight: 10,
                       backgroundColor: Colors.grey.shade800,
                       valueColor: AlwaysStoppedAnimation<Color>(statusColor),
@@ -115,9 +160,43 @@ class AnalysisResultScreen extends StatelessWidget {
               ),
             ),
 
-            if (analysisResult.mlResult != null) ...[
+            if (mlError != null) ...[
+              const SizedBox(height: 16),
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.all(14),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFEF4444).withValues(alpha: 0.16),
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: const Color(0xFFEF4444)),
+                ),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Icon(
+                      Icons.error_outline_rounded,
+                      color: Color(0xFFEF4444),
+                      size: 20,
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Text(
+                        'LiteRT model error: $mlError',
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 12,
+                          height: 1.35,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+
+            if (mlResult != null) ...[
               const SizedBox(height: 20),
-              _buildMlTriageSection(analysisResult.mlResult!),
+              _buildMlTriageSection(mlResult),
             ],
 
             const SizedBox(height: 20),
