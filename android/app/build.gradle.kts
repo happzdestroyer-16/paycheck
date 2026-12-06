@@ -29,6 +29,10 @@ android {
         versionName = "1.0.0"
     }
 
+    androidResources {
+        noCompress += "tflite"
+    }
+
     buildTypes {
         release {
             signingConfig = signingConfigs.getByName("debug")
