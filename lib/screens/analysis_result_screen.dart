@@ -115,6 +115,11 @@ class AnalysisResultScreen extends StatelessWidget {
               ),
             ),
 
+            if (analysisResult.mlResult != null) ...[
+              const SizedBox(height: 20),
+              _buildMlTriageSection(analysisResult.mlResult!),
+            ],
+
             const SizedBox(height: 20),
 
             // Temporary RAW OCR TEXT Debugging Section
@@ -228,27 +233,35 @@ class AnalysisResultScreen extends StatelessWidget {
                       ],
                     ),
 
-                  // Overlay Tamper Bounding Highlights
-                  if (record.status != VerificationStatus.verified)
+                  // Overlay ML Zone Highlight only when LiteRT flags an issue
+                  if (analysisResult.mlResult != null &&
+                      !analysisResult.mlResult!.isVerifiedLayout)
                     Positioned(
-                      top: 40,
-                      left: 60,
-                      right: 60,
+                      bottom: 12,
+                      left: 16,
+                      right: 16,
                       child: Container(
-                        padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 12),
+                        padding: const EdgeInsets.symmetric(
+                          vertical: 8,
+                          horizontal: 12,
+                        ),
                         decoration: BoxDecoration(
-                          color: statusColor.withValues(alpha: 0.3),
+                          color: const Color(0xFF0F172A).withValues(alpha: 0.85),
                           borderRadius: BorderRadius.circular(8),
-                          border: Border.all(color: statusColor, width: 2),
+                          border: Border.all(color: statusColor, width: 1.5),
                         ),
                         child: Row(
                           mainAxisAlignment: MainAxisAlignment.center,
                           children: [
-                            Icon(Icons.zoom_in_rounded, color: statusColor, size: 18),
-                            const SizedBox(width: 6),
+                            Icon(
+                              Icons.analytics_outlined,
+                              color: statusColor,
+                              size: 18,
+                            ),
+                            const SizedBox(width: 8),
                             Expanded(
                               child: Text(
-                                'Detected Editing Noise Around ₹${record.amount.toStringAsFixed(0)}',
+                                _buildOverlaySummary(analysisResult.mlResult!),
                                 style: TextStyle(
                                   color: statusColor,
                                   fontWeight: FontWeight.bold,
@@ -321,10 +334,16 @@ class AnalysisResultScreen extends StatelessWidget {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Icon(
-                          flag.startsWith('CLEAN') || flag.startsWith('UNIFORM') || flag.startsWith('VALID')
+                          flag.startsWith('CLEAN') ||
+                                  flag.startsWith('UNIFORM') ||
+                                  flag.startsWith('VALID') ||
+                                  flag.startsWith('ML_VERIFIED')
                               ? Icons.check_circle_outline_rounded
                               : Icons.error_outline_rounded,
-                          color: flag.startsWith('CLEAN') || flag.startsWith('UNIFORM') || flag.startsWith('VALID')
+                          color: flag.startsWith('CLEAN') ||
+                                  flag.startsWith('UNIFORM') ||
+                                  flag.startsWith('VALID') ||
+                                  flag.startsWith('ML_VERIFIED')
                               ? const Color(0xFF10B981)
                               : statusColor,
                           size: 18,
@@ -367,6 +386,216 @@ class AnalysisResultScreen extends StatelessWidget {
         ),
       ),
     );
+  }
+
+  Widget _buildMlTriageSection(TamperDetectionResult mlResult) {
+    final isVerified = mlResult.isVerifiedLayout;
+    final badgeColor =
+        isVerified ? const Color(0xFF10B981) : const Color(0xFFF59E0B);
+    final confidencePct = (mlResult.confidence * 100).toStringAsFixed(1);
+    final maxEditedPct =
+        (mlResult.maxEditedCompositeScore * 100).toStringAsFixed(1);
+    final bottomEditedPct =
+        (mlResult.bottomTxnIdEditedScore * 100).toStringAsFixed(1);
+    final mlRiskPct = mlResult.mlRisk.toStringAsFixed(1);
+
+    final sortedScores = mlResult.allScores.entries.toList()
+      ..sort((a, b) => b.value.compareTo(a.value));
+
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: const Color(0xFF1E293B),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: badgeColor.withValues(alpha: 0.5)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              const Text(
+                'LiteRT Layout Triage',
+                style: TextStyle(
+                  color: Colors.white,
+                  fontSize: 15,
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
+              Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                decoration: BoxDecoration(
+                  color: badgeColor.withValues(alpha: 0.16),
+                  borderRadius: BorderRadius.circular(20),
+                  border: Border.all(color: badgeColor),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      isVerified
+                          ? Icons.verified_rounded
+                          : Icons.warning_amber_rounded,
+                      color: badgeColor,
+                      size: 16,
+                    ),
+                    const SizedBox(width: 6),
+                    Text(
+                      mlResult.triageLabel,
+                      style: TextStyle(
+                        color: badgeColor,
+                        fontWeight: FontWeight.bold,
+                        fontSize: 12,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          Row(
+            children: [
+              Expanded(
+                child: _buildMlMetricTile(
+                  label: 'Confidence',
+                  value: '$confidencePct%',
+                  accentColor: badgeColor,
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: _buildMlMetricTile(
+                  label: 'ML Visual Risk',
+                  value: '$mlRiskPct%',
+                  accentColor: badgeColor,
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: _buildMlMetricTile(
+                  label: 'Predicted Class',
+                  value: mlResult.predictedClass,
+                  accentColor: Colors.white,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          Text(
+            'Max Edited: $maxEditedPct% • Bottom Txn-ID Crop Edited: $bottomEditedPct%',
+            style: TextStyle(color: Colors.grey.shade400, fontSize: 12),
+          ),
+          if (sortedScores.isNotEmpty) ...[
+            const SizedBox(height: 12),
+            const Divider(color: Colors.white12),
+            const SizedBox(height: 8),
+            ...sortedScores.map((entry) {
+              final pct = (entry.value * 100).clamp(0.0, 100.0);
+              return Padding(
+                padding: const EdgeInsets.only(bottom: 6),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Text(
+                          entry.key,
+                          style: TextStyle(
+                            color: Colors.grey.shade300,
+                            fontSize: 11,
+                          ),
+                        ),
+                        Text(
+                          '${pct.toStringAsFixed(1)}%',
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 11,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 3),
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(4),
+                      child: LinearProgressIndicator(
+                        value: entry.value.clamp(0.0, 1.0),
+                        minHeight: 5,
+                        backgroundColor: Colors.grey.shade800,
+                        valueColor: AlwaysStoppedAnimation<Color>(
+                          entry.key == mlResult.predictedClass
+                              ? badgeColor
+                              : const Color(0xFF6366F1),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              );
+            }),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _buildMlMetricTile({
+    required String label,
+    required String value,
+    required Color accentColor,
+  }) {
+    return Container(
+      padding: const EdgeInsets.all(10),
+      decoration: BoxDecoration(
+        color: const Color(0xFF0F172A),
+        borderRadius: BorderRadius.circular(10),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            label,
+            style: TextStyle(color: Colors.grey.shade400, fontSize: 11),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            value,
+            style: TextStyle(
+              color: accentColor,
+              fontWeight: FontWeight.bold,
+              fontSize: 13,
+            ),
+            overflow: TextOverflow.ellipsis,
+          ),
+        ],
+      ),
+    );
+  }
+
+  String _buildOverlaySummary(TamperDetectionResult mlResult) {
+    final mlRiskPct = mlResult.mlRisk.toStringAsFixed(1);
+    if (mlResult.passResults.isNotEmpty) {
+      final highestEditPass = mlResult.passResults.reduce((a, b) {
+        final aScore = (a.scores['EDITED_COMPOSITE'] ?? 0.0) +
+            (a.scores['SYNTHETIC_SPOOF'] ?? 0.0);
+        final bScore = (b.scores['EDITED_COMPOSITE'] ?? 0.0) +
+            (b.scores['SYNTHETIC_SPOOF'] ?? 0.0);
+        return aScore >= bScore ? a : b;
+      });
+      final zoneLabel = switch (highestEditPass.zoneName) {
+        'top_amount' => 'Top Amount Zone',
+        'middle_status' => 'Middle Status Zone',
+        'bottom_txn_id' => 'Bottom Txn-ID Zone',
+        _ => 'Full Receipt',
+      };
+      return '${mlResult.triageLabel}: $zoneLabel (ML Risk: $mlRiskPct%)';
+    }
+    return '${mlResult.triageLabel} (ML Risk: $mlRiskPct%)';
   }
 
   Widget _buildDetailRow(String label, String value, {bool isHighlight = false}) {
