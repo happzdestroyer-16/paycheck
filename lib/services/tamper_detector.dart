@@ -269,6 +269,172 @@ class TamperDetector {
     _interpreter = await Interpreter.fromAsset(modelAssetPath, options: options);
   }
 
+  Future<TamperDetectionResult> detect(File imageFile) async {
+    final bytes = await imageFile.readAsBytes();
+    return detectBytes(bytes);
+  }
+
+  Future<TamperDetectionResult> detectBytes(Uint8List imageBytes) async {
+    await initialize();
+    final interpreter = _interpreter;
+    if (interpreter == null) {
+      throw StateError('LiteRT interpreter is not initialized.');
+    }
+
+    final Uint8List rawBytes = imageBytes;
+    final int inputHeight = _inputHeight;
+    final int inputWidth = _inputWidth;
+    const int stripHeight = stripCropHeightPx;
+
+    final preparedPasses = await _runPrepareFourPassInputsIsolate(
+      rawBytes: rawBytes,
+      inputHeight: inputHeight,
+      inputWidth: inputWidth,
+      stripHeight: stripHeight,
+    );
+
+    final expectedShape = [1, inputHeight, inputWidth, 3];
+    var inputTensor = interpreter.getInputTensor(0);
+    if (!listEquals(inputTensor.shape, expectedShape)) {
+      interpreter.resizeInputTensor(0, expectedShape);
+      interpreter.allocateTensors();
+      inputTensor = interpreter.getInputTensor(0);
+    }
+    if (inputTensor.type != TensorType.float32) {
+      throw StateError(
+        'Unexpected LiteRT input tensor type: ${inputTensor.type} (expected float32).',
+      );
+    }
+
+    final passResults = <TamperPassResult>[];
+    for (final passInput in preparedPasses) {
+      final Float32List inputFloats = passInput.tensorData;
+      if (inputFloats.lengthInBytes != inputTensor.numBytes()) {
+        throw StateError(
+          'Input tensor byte mismatch: got ${inputFloats.lengthInBytes}, expected ${inputTensor.numBytes()}.',
+        );
+      }
+
+      final outputBuffer = [List<double>.filled(_labels.length, 0.0)];
+      interpreter.run(
+        Uint8List.view(
+          inputFloats.buffer,
+          inputFloats.offsetInBytes,
+          inputFloats.lengthInBytes,
+        ),
+        outputBuffer,
+      );
+
+      final rawScores = outputBuffer.first;
+      final scores = <String, double>{};
+      String topLabel = _labels.first;
+      double topConfidence = -1.0;
+
+      for (int i = 0; i < _labels.length; i++) {
+        final label = _labels[i];
+        final score = rawScores[i].toDouble();
+        scores[label] = score;
+        if (score > topConfidence) {
+          topConfidence = score;
+          topLabel = label;
+        }
+      }
+
+      passResults.add(
+        TamperPassResult(
+          zoneName: passInput.zoneName,
+          predictedClass: topLabel,
+          confidence: topConfidence < 0 ? 0.0 : topConfidence,
+          scores: Map.unmodifiable(scores),
+        ),
+      );
+    }
+
+    return aggregatePassResults(
+      passResults,
+      abstentionThreshold: _abstentionThreshold,
+    );
+  }
+
+  @visibleForTesting
+  static TamperDetectionResult aggregatePassResults(
+    List<TamperPassResult> passResults, {
+    double abstentionThreshold = 0.7,
+  }) {
+    if (passResults.isEmpty) {
+      throw ArgumentError('passResults cannot be empty.');
+    }
+
+    bool needsReview = false;
+    double maxEditedScore = 0.0;
+    double bottomTxnIdEditedScore = 0.0;
+    TamperPassResult? bestEditedPass;
+    TamperPassResult? bestSpoofPass;
+    double maxSpoofScore = 0.0;
+
+    for (final pass in passResults) {
+      if (pass.confidence < abstentionThreshold ||
+          pass.predictedClass == 'UNREADABLE_UNCERTAIN') {
+        needsReview = true;
+      }
+
+      final editedScore = pass.scores['EDITED_COMPOSITE'] ?? 0.0;
+      if (pass.zoneName == 'bottom_txn_id') {
+        bottomTxnIdEditedScore = editedScore;
+      }
+      if (bestEditedPass == null || editedScore > maxEditedScore) {
+        maxEditedScore = editedScore;
+        bestEditedPass = pass;
+      }
+
+      final spoofScore = pass.scores['SYNTHETIC_SPOOF'] ?? 0.0;
+      if (bestSpoofPass == null || spoofScore > maxSpoofScore) {
+        maxSpoofScore = spoofScore;
+        bestSpoofPass = pass;
+      }
+    }
+
+    final fullPass = passResults.first;
+    final anyEditedWinner =
+        passResults.any((p) => p.predictedClass == 'EDITED_COMPOSITE');
+    final anySpoofWinner =
+        passResults.any((p) => p.predictedClass == 'SYNTHETIC_SPOOF');
+
+    late final String predictedClass;
+    late final double confidence;
+    late final Map<String, double> allScores;
+
+    if (anyEditedWinner || maxEditedScore >= abstentionThreshold) {
+      predictedClass = 'EDITED_COMPOSITE';
+      confidence = maxEditedScore;
+      allScores = Map<String, double>.from(bestEditedPass!.scores);
+    } else if (fullPass.predictedClass == 'SYNTHETIC_SPOOF' ||
+        fullPass.predictedClass == 'NON_PAYMENT') {
+      predictedClass = fullPass.predictedClass;
+      confidence = fullPass.confidence;
+      allScores = Map<String, double>.from(fullPass.scores);
+    } else if (anySpoofWinner || maxSpoofScore >= abstentionThreshold) {
+      predictedClass = 'SYNTHETIC_SPOOF';
+      confidence = maxSpoofScore;
+      allScores = Map<String, double>.from(bestSpoofPass!.scores);
+    } else {
+      predictedClass = fullPass.predictedClass;
+      confidence = fullPass.confidence;
+      allScores = Map<String, double>.from(fullPass.scores);
+    }
+
+    return TamperDetectionResult(
+      predictedClass: predictedClass,
+      confidence: confidence,
+      needsReview: needsReview,
+      allScores: Map.unmodifiable(allScores),
+      maxEditedCompositeScore: maxEditedScore,
+      bottomTxnIdEditedScore: bottomTxnIdEditedScore,
+      syntheticSpoofScore: maxSpoofScore,
+      passResults: List.unmodifiable(passResults),
+    );
+  }
+
   @visibleForTesting
   static List<Float32List> preparePassInputsForTest(
     Uint8List imageBytes, {
