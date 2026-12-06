@@ -473,6 +473,7 @@ class TamperDetector {
     _interpreter = null;
     _loadingFuture = null;
   }
+
   static Future<TamperAnalysisResult> analyzeTransaction({
     required OcrResult ocrResult,
     required String imagePath,
@@ -489,41 +490,77 @@ class TamperDetector {
     TransactionRecord? duplicateMatch;
     bool isDuplicate = false;
 
-    if (ocrResult.transactionId.isNotEmpty && ocrResult.transactionId != 'Not detected') {
-      duplicateMatch = await DatabaseHelper.instance.checkDuplicate(ocrResult.transactionId);
+    if (ocrResult.transactionId.isNotEmpty &&
+        ocrResult.transactionId != 'Not detected') {
+      duplicateMatch =
+          await DatabaseHelper.instance.checkDuplicate(ocrResult.transactionId);
       if (duplicateMatch != null) {
         isDuplicate = true;
-        tamperFlags.add('DUPLICATE_REC: Reused UTR/Txn ID (${ocrResult.transactionId}) already processed on ${duplicateMatch.date}');
+        tamperFlags.add(
+          'DUPLICATE_REC: Reused UTR/Txn ID (${ocrResult.transactionId}) already processed on ${duplicateMatch.date}',
+        );
         riskBreakdown['Duplicate Receipt Fraud'] = 85.0;
         totalRiskScore += 85.0;
       }
     }
 
     // 2. Check UTR / Transaction ID Format Rules
-    if (ocrResult.transactionId == 'Not detected' || ocrResult.transactionId.isEmpty) {
+    if (ocrResult.status != OcrStatus.ocrUnavailable &&
+        (ocrResult.transactionId == 'Not detected' ||
+            ocrResult.transactionId.isEmpty)) {
       tamperFlags.add('MISSING_UTR: Missing or unreadable Transaction ID');
-      riskBreakdown['Missing UTR'] = 35.0;
-      totalRiskScore += 35.0;
+      riskBreakdown['Missing UTR'] = 18.0;
+      totalRiskScore += 18.0;
     }
 
     // 3. Amount Consistency Analysis
-    if ((ocrResult.amount ?? 0.0) <= 0.0) {
-      tamperFlags.add('AMOUNT_ERR: Payment amount could not be verified or is zero');
-      riskBreakdown['Invalid Amount'] = 30.0;
-      totalRiskScore += 30.0;
+    if (ocrResult.status != OcrStatus.ocrUnavailable &&
+        (ocrResult.amount ?? 0.0) <= 0.0) {
+      tamperFlags.add(
+        'AMOUNT_ERR: Payment amount could not be verified or is zero',
+      );
+      riskBreakdown['Unverified Amount'] = 15.0;
+      totalRiskScore += 15.0;
     }
 
-    // 4. Image File Metadata & Tamper Inspection
+    // 4. Image File Metadata & LiteRT Tamper Inference
+    TamperDetectionResult? mlResult;
+    String? mlError;
     if (imagePath.isNotEmpty && File(imagePath).existsSync()) {
+      final file = File(imagePath);
       try {
-        final file = File(imagePath);
         final length = await file.length();
         if (length < 25000) {
-          tamperFlags.add('IMAGE_ARTIFACT: High compression artifacts around text region (Template generator signature)');
-          riskBreakdown['Compression Artifacts'] = 20.0;
-          totalRiskScore += 20.0;
+          tamperFlags.add(
+            'IMAGE_ARTIFACT: High compression artifacts around text region (Template generator signature)',
+          );
+          riskBreakdown['Compression Artifacts'] = 12.0;
+          totalRiskScore += 12.0;
         }
       } catch (_) {}
+
+      if (!isPresetSample) {
+        try {
+          mlResult = await instance.detect(file);
+          totalRiskScore = applyMlRiskContribution(
+            baseRiskScore: totalRiskScore,
+            mlResult: mlResult,
+            tamperFlags: tamperFlags,
+            riskBreakdown: riskBreakdown,
+          );
+        } catch (e) {
+          mlError = e.toString();
+          debugPrint('[TamperDetector] LiteRT inference failed: $mlError');
+          tamperFlags.add('ML_ERROR: LiteRT inference failed ($mlError)');
+          riskBreakdown['LiteRT Inference Error'] = 60.0;
+          totalRiskScore = math.max(totalRiskScore, 60.0);
+        }
+      }
+    } else if (!isPresetSample) {
+      mlError = 'Screenshot file not found for LiteRT inference ($imagePath).';
+      tamperFlags.add('ML_ERROR: $mlError');
+      riskBreakdown['LiteRT Inference Error'] = 60.0;
+      totalRiskScore = math.max(totalRiskScore, 60.0);
     }
 
     // Use forced params if testing preset sample
@@ -532,25 +569,33 @@ class TamperDetector {
       if (forcedFlags != null) {
         tamperFlags = List.from(forcedFlags);
         if (isDuplicate && !tamperFlags.any((f) => f.contains('DUPLICATE'))) {
-          tamperFlags.insert(0, 'DUPLICATE_REC: Reused UTR/Txn ID (${ocrResult.transactionId}) found in DB history');
+          tamperFlags.insert(
+            0,
+            'DUPLICATE_REC: Reused UTR/Txn ID (${ocrResult.transactionId}) found in DB history',
+          );
         }
       }
     }
 
     // Cap total risk score at 100%
-    if (totalRiskScore > 100.0) totalRiskScore = 100.0;
+    totalRiskScore = totalRiskScore.clamp(0.0, 100.0);
 
     // Determine final verification status
+    final mlRequiresReview = mlError != null ||
+        (mlResult != null && requiresReviewVerdict(mlResult));
     VerificationStatus finalStatus;
     if (isDuplicate) {
       finalStatus = VerificationStatus.duplicate;
-      if (totalRiskScore < 80.0) totalRiskScore = 85.0;
+      if (totalRiskScore < 85.0) totalRiskScore = 85.0;
     } else if (forcedStatus != null) {
       finalStatus = forcedStatus;
     } else if (totalRiskScore >= 70.0) {
       finalStatus = VerificationStatus.highRisk;
-    } else if (totalRiskScore >= 30.0) {
+    } else if (totalRiskScore >= 30.0 || mlRequiresReview) {
       finalStatus = VerificationStatus.suspicious;
+      if (mlRequiresReview && totalRiskScore < 60.0) {
+        totalRiskScore = 60.0;
+      }
     } else {
       finalStatus = VerificationStatus.verified;
     }
@@ -573,6 +618,64 @@ class TamperDetector {
       isDuplicate: isDuplicate,
       duplicateMatch: duplicateMatch,
       riskBreakdown: riskBreakdown,
+      mlResult: mlResult,
+      mlError: mlError,
     );
+  }
+
+  static bool requiresReviewVerdict(TamperDetectionResult mlResult) {
+    return mlResult.needsReview ||
+        mlResult.predictedClass == 'EDITED_COMPOSITE' ||
+        mlResult.predictedClass == 'SYNTHETIC_SPOOF' ||
+        mlResult.predictedClass == 'UNREADABLE_UNCERTAIN';
+  }
+
+  @visibleForTesting
+  static double applyMlRiskContribution({
+    required double baseRiskScore,
+    required TamperDetectionResult mlResult,
+    required List<String> tamperFlags,
+    required Map<String, double> riskBreakdown,
+  }) {
+    final mlRisk = mlResult.mlRisk;
+    final confPct = (mlResult.confidence * 100).toStringAsFixed(1);
+    final mlRiskPct = mlRisk.toStringAsFixed(1);
+
+    riskBreakdown['LiteRT Visual Tamper Risk'] = mlRisk;
+    double combined = baseRiskScore + mlRisk;
+
+    if (mlResult.predictedClass == 'EDITED_COMPOSITE') {
+      tamperFlags.add(
+        'ML_TAMPER: LiteRT detected edited composite layout ($confPct% confidence, ML Risk: $mlRiskPct%)',
+      );
+    } else if (mlResult.predictedClass == 'SYNTHETIC_SPOOF') {
+      tamperFlags.add(
+        'ML_SPOOF: LiteRT detected synthetic spoof receipt ($confPct% confidence, ML Risk: $mlRiskPct%)',
+      );
+    } else if (mlResult.predictedClass == 'NON_PAYMENT') {
+      final nonPaymentPenalty =
+          ((mlResult.allScores['NON_PAYMENT'] ?? mlResult.confidence) * 35.0)
+              .clamp(0.0, 35.0);
+      riskBreakdown['Non-Payment Screenshot'] = nonPaymentPenalty;
+      combined += nonPaymentPenalty;
+      tamperFlags.add(
+        'ML_NON_PAYMENT: Image does not appear to be a payment screenshot ($confPct% confidence, ML Risk: $mlRiskPct%)',
+      );
+    } else if (mlResult.needsReview) {
+      tamperFlags.add(
+        'ML_REVIEW: Needs manual review (${mlResult.predictedClass}, $confPct% confidence, ML Risk: $mlRiskPct%)',
+      );
+    } else {
+      tamperFlags.add(
+        'ML_VERIFIED: LiteRT Verified Layout ($confPct% confidence, ML Risk: $mlRiskPct%)',
+      );
+    }
+
+    if (requiresReviewVerdict(mlResult) && combined < 60.0) {
+      riskBreakdown['Tamper / Review Minimum Floor'] = 60.0 - combined;
+      combined = 60.0;
+    }
+
+    return combined.clamp(0.0, 100.0);
   }
 }
