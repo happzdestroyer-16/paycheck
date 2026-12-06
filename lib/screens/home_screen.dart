@@ -26,11 +26,21 @@ class _HomeScreenState extends State<HomeScreen> {
     'highRisk': 0,
   };
   bool _isLoading = false;
+  TamperAnalysisResult? _lastAnalysis;
 
   @override
   void initState() {
     super.initState();
     _loadStats();
+    _initTamperDetector();
+  }
+
+  Future<void> _initTamperDetector() async {
+    try {
+      await TamperDetector.instance.initialize();
+    } catch (e) {
+      debugPrint('[HomeScreen] TamperDetector initialization skipped: $e');
+    }
   }
 
   Future<void> _loadStats() async {
@@ -62,7 +72,10 @@ class _HomeScreenState extends State<HomeScreen> {
       await DatabaseHelper.instance.insertTransaction(analysis.record);
       await _loadStats();
 
-      setState(() => _isLoading = false);
+      setState(() {
+        _lastAnalysis = analysis;
+        _isLoading = false;
+      });
 
       if (!mounted) return;
 
@@ -94,7 +107,6 @@ class _HomeScreenState extends State<HomeScreen> {
     try {
       final XFile? pickedFile = await _picker.pickImage(
         source: ImageSource.gallery,
-        imageQuality: 90,
       );
 
       if (pickedFile == null) return;
@@ -112,7 +124,10 @@ class _HomeScreenState extends State<HomeScreen> {
       await DatabaseHelper.instance.insertTransaction(analysis.record);
       await _loadStats();
 
-      setState(() => _isLoading = false);
+      setState(() {
+        _lastAnalysis = analysis;
+        _isLoading = false;
+      });
 
       if (!mounted) return;
 
@@ -314,6 +329,11 @@ class _HomeScreenState extends State<HomeScreen> {
                     ],
                   ),
 
+                  if (_lastAnalysis?.mlResult != null) ...[
+                    const SizedBox(height: 16),
+                    _buildLatestTriageCard(_lastAnalysis!),
+                  ],
+
                   const SizedBox(height: 28),
 
                   // Categories & History Section
@@ -438,6 +458,110 @@ class _HomeScreenState extends State<HomeScreen> {
             ),
             const SizedBox(width: 8),
             const Icon(Icons.arrow_forward_ios_rounded, color: Colors.grey, size: 14),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildLatestTriageCard(TamperAnalysisResult analysis) {
+    final ml = analysis.mlResult!;
+    final isVerified = ml.isVerifiedLayout;
+    final badgeColor =
+        isVerified ? const Color(0xFF10B981) : const Color(0xFFF59E0B);
+    final confidencePct = (ml.confidence * 100).toStringAsFixed(1);
+    final imagePath = analysis.record.imagePath;
+
+    return InkWell(
+      onTap: () {
+        Navigator.push(
+          context,
+          MaterialPageRoute(
+            builder: (context) => AnalysisResultScreen(analysisResult: analysis),
+          ),
+        ).then((_) => _loadStats());
+      },
+      borderRadius: BorderRadius.circular(14),
+      child: Container(
+        padding: const EdgeInsets.all(14),
+        decoration: BoxDecoration(
+          color: const Color(0xFF1E293B),
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(color: badgeColor.withValues(alpha: 0.45)),
+        ),
+        child: Row(
+          children: [
+            ClipRRect(
+              borderRadius: BorderRadius.circular(8),
+              child: imagePath.isNotEmpty && File(imagePath).existsSync()
+                  ? Image.file(
+                      File(imagePath),
+                      width: 52,
+                      height: 52,
+                      fit: BoxFit.cover,
+                    )
+                  : Container(
+                      width: 52,
+                      height: 52,
+                      color: const Color(0xFF0F172A),
+                      child: Icon(Icons.receipt_long_rounded, color: badgeColor),
+                    ),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                    decoration: BoxDecoration(
+                      color: badgeColor.withValues(alpha: 0.16),
+                      borderRadius: BorderRadius.circular(20),
+                      border: Border.all(
+                        color: badgeColor.withValues(alpha: 0.5),
+                      ),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          isVerified
+                              ? Icons.verified_rounded
+                              : Icons.warning_amber_rounded,
+                          color: badgeColor,
+                          size: 14,
+                        ),
+                        const SizedBox(width: 6),
+                        Text(
+                          ml.triageLabel,
+                          style: TextStyle(
+                            color: badgeColor,
+                            fontWeight: FontWeight.bold,
+                            fontSize: 12,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    'Confidence: $confidencePct% • ${ml.predictedClass}',
+                    style: TextStyle(
+                      color: Colors.grey.shade300,
+                      fontSize: 12,
+                      fontWeight: FontWeight.w500,
+                    ),
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ],
+              ),
+            ),
+            const Icon(
+              Icons.arrow_forward_ios_rounded,
+              color: Colors.grey,
+              size: 14,
+            ),
           ],
         ),
       ),

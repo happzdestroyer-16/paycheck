@@ -1,0 +1,20 @@
+{
+  "model_version": "tamper_mobilenetv3_v1.0.0",
+  "input_shape": [
+    1,
+    224,
+    224,
+    3
+  ],
+  "color_space": "RGB",
+  "normalization": "float32_0_to_1",
+  "classes": [
+    "UNALTERED_LOOK",
+    "EDITED_COMPOSITE",
+    "SYNTHETIC_SPOOF",
+    "NON_PAYMENT",
+    "UNREADABLE_UNCERTAIN"
+  ],
+  "abstention_threshold": 0.7,
+  "integration_notes": "Set needsReview=true if max probability < abstention_threshold or if predicted class is UNREADABLE_UNCERTAIN."
+}
