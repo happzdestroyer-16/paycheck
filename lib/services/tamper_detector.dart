@@ -1,5 +1,8 @@
 import 'dart:io';
+import 'dart:isolate';
 import 'dart:math' as math;
+import 'package:flutter/foundation.dart';
+import 'package:image/image.dart' as img;
 import '../models/transaction_record.dart';
 import 'database_helper.dart';
 import 'ocr_service.dart';
@@ -75,7 +78,141 @@ class TamperAnalysisResult {
   });
 }
 
+class _PreparedPassInput {
+  final String zoneName;
+  final Float32List tensorData;
+
+  const _PreparedPassInput(this.zoneName, this.tensorData);
+}
+
+List<_PreparedPassInput> _prepareFourPassInputs({
+  required Uint8List imageBytes,
+  required int inputHeight,
+  required int inputWidth,
+  required int stripHeight,
+}) {
+  final decoded = img.decodeImage(imageBytes);
+  if (decoded == null) {
+    throw const FormatException('Unable to decode image for tamper detection.');
+  }
+
+  final oriented = img.bakeOrientation(decoded);
+  if (oriented.width <= 0 || oriented.height <= 0) {
+    throw const FormatException('Decoded image has invalid dimensions.');
+  }
+
+  // Convert to non-paletted uint8 RGB before cropping/resizing so
+  // img.copyResize(..., interpolation: img.Interpolation.linear) never falls
+  // back to nearest-neighbor on indexed-color PNG screenshots.
+  final rgbSource = (oriented.format == img.Format.uint8 &&
+          oriented.numChannels == 3 &&
+          !oriented.hasPalette)
+      ? oriented
+      : oriented.convert(format: img.Format.uint8, numChannels: 3);
+
+  final effectiveStripHeight = math.min(stripHeight, rgbSource.height);
+  final middleY = ((rgbSource.height - effectiveStripHeight) ~/ 2)
+      .clamp(0, rgbSource.height - effectiveStripHeight);
+  final bottomY = (rgbSource.height - effectiveStripHeight)
+      .clamp(0, rgbSource.height - effectiveStripHeight);
+
+  final zones = <(String, img.Image)>[
+    ('full', rgbSource),
+    (
+      'top_amount',
+      img.copyCrop(
+        rgbSource,
+        x: 0,
+        y: 0,
+        width: rgbSource.width,
+        height: effectiveStripHeight,
+      ),
+    ),
+    (
+      'middle_status',
+      img.copyCrop(
+        rgbSource,
+        x: 0,
+        y: middleY,
+        width: rgbSource.width,
+        height: effectiveStripHeight,
+      ),
+    ),
+    (
+      'bottom_txn_id',
+      img.copyCrop(
+        rgbSource,
+        x: 0,
+        y: bottomY,
+        width: rgbSource.width,
+        height: effectiveStripHeight,
+      ),
+    ),
+  ];
+
+  final expectedLength = inputHeight * inputWidth * 3;
+  final results = <_PreparedPassInput>[];
+
+  for (final (zoneName, zoneImage) in zones) {
+    final resized = img.copyResize(
+      zoneImage,
+      width: inputWidth,
+      height: inputHeight,
+      interpolation: img.Interpolation.linear,
+    );
+
+    final rgbImage = (resized.format == img.Format.uint8 &&
+            resized.numChannels == 3 &&
+            !resized.hasPalette)
+        ? resized
+        : resized.convert(format: img.Format.uint8, numChannels: 3);
+
+    final rgbBytes = rgbImage.getBytes(order: img.ChannelOrder.rgb);
+    final tensor = Float32List(expectedLength);
+    final count = math.min(rgbBytes.length, expectedLength);
+    for (int i = 0; i < count; i++) {
+      tensor[i] = rgbBytes[i] / 255.0;
+    }
+
+    results.add(_PreparedPassInput(zoneName, tensor));
+  }
+
+  return results;
+}
+
+Future<List<_PreparedPassInput>> _runPrepareFourPassInputsIsolate({
+  required Uint8List rawBytes,
+  required int inputHeight,
+  required int inputWidth,
+  required int stripHeight,
+}) {
+  return Isolate.run(
+    () => _prepareFourPassInputs(
+      imageBytes: rawBytes,
+      inputHeight: inputHeight,
+      inputWidth: inputWidth,
+      stripHeight: stripHeight,
+    ),
+  );
+}
+
 class TamperDetector {
+  static const int stripCropHeightPx = 448;
+
+  @visibleForTesting
+  static List<Float32List> preparePassInputsForTest(
+    Uint8List imageBytes, {
+    int inputHeight = 224,
+    int inputWidth = 224,
+    int stripHeight = stripCropHeightPx,
+  }) {
+    return _prepareFourPassInputs(
+      imageBytes: imageBytes,
+      inputHeight: inputHeight,
+      inputWidth: inputWidth,
+      stripHeight: stripHeight,
+    ).map((e) => e.tensorData).toList();
+  }
   static Future<TamperAnalysisResult> analyzeTransaction({
     required OcrResult ocrResult,
     required String imagePath,
