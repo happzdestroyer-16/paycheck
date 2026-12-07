@@ -62,8 +62,32 @@ class OcrResult {
 
 class OcrService {
   static Future<OcrResult> processImageFile(File imageFile) async {
-    // 1. Platform check
-    if (!kIsWeb && !Platform.isAndroid && !Platform.isIOS) {
+    // 1. Platform check (Web Demo Mode for Vercel deployment)
+    if (kIsWeb) {
+      debugPrint("[OCR] Web Demo Mode: Returning sample parsed payment result.");
+      return OcrResult(
+        amount: 450.0,
+        transactionId: "412389012345",
+        date: "29 Mar 2026, 02:30 PM",
+        time: "02:30 PM",
+        senderName: "Rahul Kumar",
+        receiverName: "Ganesh Kirana Store",
+        paymentApp: "Google Pay",
+        rawText: "Payment successful\n₹450.00\nPaid to Ganesh Kirana Store\nUPI transaction ID: 412389012345\n29 Mar 2026, 02:30 PM\n[Web Demo Mode: Google ML Kit OCR runs on Android/iOS native app]",
+        detectedLines: [
+          "Payment successful",
+          "₹450.00",
+          "Paid to Ganesh Kirana Store",
+          "UPI transaction ID: 412389012345"
+        ],
+        imageWidth: 1080,
+        imageHeight: 2400,
+        imageFormat: "jpeg",
+        status: OcrStatus.ocrSuccess,
+      );
+    }
+
+    if (!Platform.isAndroid && !Platform.isIOS) {
       debugPrint("[OCR] Error: PayCheck OCR requires Android or iOS.");
       return OcrResult(
         amount: null,
