@@ -67,7 +67,7 @@ class _HomeScreenState extends State<HomeScreen> {
 
       setState(() => _isLoading = true);
 
-      final imageFile = File(picture.path);
+      final File? imageFile = kIsWeb ? null : File(picture.path);
       final ocrResult = await OcrService.processImageFile(imageFile);
 
       final analysis = await TamperDetector.analyzeTransaction(
@@ -119,7 +119,7 @@ class _HomeScreenState extends State<HomeScreen> {
 
       setState(() => _isLoading = true);
 
-      final imageFile = File(pickedFile.path);
+      final File? imageFile = kIsWeb ? null : File(pickedFile.path);
       final ocrResult = await OcrService.processImageFile(imageFile);
 
       final analysis = await TamperDetector.analyzeTransaction(
