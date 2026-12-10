@@ -61,7 +61,7 @@ class OcrResult {
 }
 
 class OcrService {
-  static Future<OcrResult> processImageFile(File imageFile) async {
+  static Future<OcrResult> processImageFile(File? imageFileOrNull) async {
     // 1. Platform check (Web Demo Mode for Vercel deployment)
     if (kIsWeb) {
       debugPrint("[OCR] Web Demo Mode: Returning sample parsed payment result.");
@@ -107,6 +107,7 @@ class OcrService {
       );
     }
 
+    final imageFile = imageFileOrNull!;
     final imagePath = imageFile.path;
     debugPrint("[OCR] Image path: $imagePath");
 
