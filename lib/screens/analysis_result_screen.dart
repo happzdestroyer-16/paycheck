@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'dart:io';
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
@@ -283,7 +284,7 @@ class AnalysisResultScreen extends StatelessWidget {
               child: Stack(
                 alignment: Alignment.center,
                 children: [
-                  if (record.imagePath.isNotEmpty && File(record.imagePath).existsSync())
+                  if (!kIsWeb && record.imagePath.isNotEmpty && File(record.imagePath).existsSync())
                     ClipRRect(
                       borderRadius: BorderRadius.circular(14),
                       child: Image.file(
