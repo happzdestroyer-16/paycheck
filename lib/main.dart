@@ -7,6 +7,19 @@ import 'screens/home_screen.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
+  // Show the real error text instead of a blank grey box (helps debugging on web).
+  ErrorWidget.builder = (details) => Material(
+        color: const Color(0xFF0F172A),
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: SingleChildScrollView(
+            child: Text(
+              details.exceptionAsString(),
+              style: const TextStyle(color: Colors.redAccent),
+            ),
+          ),
+        ),
+      );
   if (!kIsWeb && !Platform.isAndroid && !Platform.isIOS) {
     sqfliteFfiInit();
     databaseFactory = databaseFactoryFfi;
