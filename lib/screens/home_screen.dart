@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
@@ -44,10 +45,15 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Future<void> _loadStats() async {
-    final stats = await DatabaseHelper.instance.getStats();
-    setState(() {
-      _stats = stats;
-    });
+    try {
+      final stats = await DatabaseHelper.instance.getStats();
+      if (!mounted) return;
+      setState(() {
+        _stats = stats;
+      });
+    } catch (e) {
+      debugPrint('[HomeScreen] stats load failed: $e');
+    }
   }
 
   Future<void> _openCameraCapture() async {
@@ -493,7 +499,7 @@ class _HomeScreenState extends State<HomeScreen> {
           children: [
             ClipRRect(
               borderRadius: BorderRadius.circular(8),
-              child: imagePath.isNotEmpty && File(imagePath).existsSync()
+              child: !kIsWeb && imagePath.isNotEmpty && File(imagePath).existsSync()
                   ? Image.file(
                       File(imagePath),
                       width: 52,
