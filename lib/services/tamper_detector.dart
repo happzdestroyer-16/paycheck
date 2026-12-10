@@ -536,7 +536,7 @@ class TamperDetector {
     // 4. Image File Metadata & LiteRT Tamper Inference
     TamperDetectionResult? mlResult;
     String? mlError;
-    if (imagePath.isNotEmpty && File(imagePath).existsSync()) {
+    if (!kIsWeb && imagePath.isNotEmpty && File(imagePath).existsSync()) {
       final file = File(imagePath);
       try {
         final length = await file.length();
